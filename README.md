@@ -1,5 +1,7 @@
 # Filigrane local
 
+Comment fonctionne l'outil : [article en français](https://www.custom-digital-services.com/blog/filigrane-pdf-image-navigateur/?utm_source=github&utm_medium=readme&utm_campaign=filigrane-local) · How it works: [English article](https://www.custom-digital-services.com/en-us/blog/filigrane-pdf-image-navigateur/?utm_source=github&utm_medium=readme&utm_campaign=filigrane-local)
+
 Add a watermark to your **PDFs and images** entirely in your browser. No upload, no server, GDPR-friendly by design. A [Custom Digital Services](https://www.custom-digital-services.com) tool.
 
 Live: https://www.custom-digital-services.com/outils/filigrane/
