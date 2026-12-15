@@ -51,6 +51,28 @@ describe("applyWatermark", () => {
     vi.resetAllMocks();
   });
 
+  it("names downloads by output bytes even after renaming or canvas fallback", async () => {
+    const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+    imageEngine.mockResolvedValue(png);
+    for (const input of [
+      { ...imageInput("png"), name: "photo.jpg" },
+      { ...imageInput("webp"), name: "photo.webp" },
+      { ...imageInput("png"), name: "photo" },
+    ]) {
+      await expect(applyWatermark(input, config)).resolves.toMatchObject({
+        name: "photo-filigrane.png",
+        mime: "image/png",
+      });
+    }
+    pdfEngine.mockResolvedValue(pdfInput().bytes);
+    await expect(applyWatermark({ ...pdfInput(), name: "doc.png" }, config)).resolves.toMatchObject(
+      {
+        name: "doc-filigrane.pdf",
+        mime: "application/pdf",
+      },
+    );
+  });
+
   it("routes a pdf input to the pdf engine with its bytes and config", async () => {
     const input = pdfInput();
     const out = bytes(1, 2, 3);
