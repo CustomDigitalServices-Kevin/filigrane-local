@@ -7,6 +7,7 @@ import { WatermarkBridge } from "../core/worker-bridge";
 import { ingestFiles } from "../core/ingest";
 import { triggerDownload } from "../core/download";
 import { zipFiles } from "../core/zip";
+import { unsupportedPdfCharacters } from "../engines/pdf/pdf-text";
 import { Dropzone } from "./Dropzone";
 import { Controls } from "./Controls";
 import { Preview } from "./Preview";
@@ -33,15 +34,31 @@ function toNamedBytes(items: readonly QueueItem[]): { name: string; bytes: Uint8
 export function Shell(): ReactElement {
   const { t, locale, setLocale } = useLocale();
   const [items, setItems] = useState<QueueItem[]>([]);
-  const [config, setConfig] = useState<WatermarkConfig>(DEFAULT_CONFIG);
+  const [changes, setChanges] = useState<Partial<WatermarkConfig>>({});
+  const config = useMemo(
+    () => ({ ...DEFAULT_CONFIG, text: t("controls.preset.confidential"), ...changes }),
+    [changes, t],
+  );
+  const unsupported = config.mode === "text" ? unsupportedPdfCharacters(config.text) : "";
+  const pending = useMemo(
+    () => items.filter((it) => it.status === "pending" || it.status === "error"),
+    [items],
+  );
+  const blockedPdf = unsupported.length > 0 && pending.some((it) => it.input.kind === "pdf");
+  const missingLogo =
+    config.mode === "image" && (config.imageBytes === null || config.imageFormat === null);
+  const actionable = useMemo(() => {
+    if (missingLogo) return [];
+    return blockedPdf ? pending.filter((it) => it.input.kind !== "pdf") : pending;
+  }, [blockedPdf, missingLogo, pending]);
   const [route, setRoute] = useState<Route>("home");
   const [zipping, setZipping] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const batchLock = useRef(false);
+  const liveIds = useRef(new Set<string>());
+  const [notice, setNotice] = useState<{ animated: string[]; rejected: string[] } | null>(null);
   const bridgeRef = useRef<WatermarkBridge | null>(null);
 
-  if (bridgeRef.current === null) {
-    bridgeRef.current = new WatermarkBridge();
-  }
   useEffect(() => {
     return () => {
       bridgeRef.current?.dispose();
@@ -49,23 +66,19 @@ export function Shell(): ReactElement {
     };
   }, []);
 
-  const addFiles = useCallback(
-    (files: File[]) => {
-      void (async () => {
-        const { inputs, rejected } = await ingestFiles(files);
-        if (inputs.length > 0) {
-          setItems((prev) => [
-            ...prev,
-            ...inputs.map((input) => ({ input, status: "pending" as const })),
-          ]);
-        }
-        setNotice(
-          rejected.length > 0 ? `${t("error.unsupported-drop")} ${rejected.join(", ")}` : null,
-        );
-      })();
-    },
-    [t],
-  );
+  const addFiles = useCallback((files: File[]) => {
+    void (async () => {
+      const { inputs, rejected, animated } = await ingestFiles(files);
+      if (inputs.length > 0) {
+        for (const input of inputs) liveIds.current.add(input.id);
+        setItems((prev) => [
+          ...prev,
+          ...inputs.map((input) => ({ input, status: "pending" as const })),
+        ]);
+      }
+      setNotice({ animated, rejected });
+    })();
+  }, []);
 
   // Paste-to-add from the clipboard.
   useEffect(() => {
@@ -80,7 +93,7 @@ export function Shell(): ReactElement {
   }, [addFiles]);
 
   const updateConfig = useCallback((patch: Partial<WatermarkConfig>) => {
-    setConfig((prev) => ({ ...prev, ...patch }));
+    setChanges((prev) => ({ ...prev, ...patch }));
   }, []);
 
   const setItemState = useCallback((id: string, patch: Partial<QueueItem>) => {
@@ -89,11 +102,12 @@ export function Shell(): ReactElement {
 
   const processOne = useCallback(
     async (item: QueueItem): Promise<QueueItem | null> => {
-      const bridge = bridgeRef.current;
-      if (bridge === null) return null;
+      if (!liveIds.current.has(item.input.id)) return null;
+      const bridge = (bridgeRef.current ??= new WatermarkBridge());
       setItemState(item.input.id, { status: "processing" });
       try {
         const result = await bridge.process(item.input, config);
+        if (!liveIds.current.has(item.input.id)) return null;
         const done: QueueItem = { input: item.input, status: "done", result };
         setItemState(item.input.id, { status: "done", result });
         return done;
@@ -113,37 +127,40 @@ export function Shell(): ReactElement {
 
   const applyOne = useCallback(
     (id: string) => {
-      const item = items.find((it) => it.input.id === id);
-      if (item === undefined) return;
+      const item = actionable.find((it) => it.input.id === id);
+      if (batchLock.current || item?.status !== "pending") return;
       void processOne(item).then((done) => {
         if (done !== null) download(done);
       });
     },
-    [items, processOne, download],
+    [actionable, processOne, download],
   );
 
   const applyAll = useCallback(() => {
-    const pending = items.filter((it) => it.status === "pending" || it.status === "error");
-    if (pending.length === 0) return;
+    if (batchLock.current || actionable.length === 0) return;
+    batchLock.current = true;
+    setBatchRunning(true);
     void (async () => {
-      const done: QueueItem[] = [];
-      for (const item of pending) {
-        const result = await processOne(item);
-        if (result !== null) done.push(result);
-      }
-      const single = done[0];
-      if (done.length === 1 && single !== undefined) {
-        download(single);
-      } else if (done.length > 1) {
-        setZipping(true);
-        try {
-          triggerDownload(zipFiles(toNamedBytes(done)), "filigrane.zip", "application/zip");
-        } finally {
-          setZipping(false);
+      try {
+        const completed: QueueItem[] = [];
+        for (const item of actionable) {
+          if (liveIds.current.size === 0) break;
+          const result = await processOne(item);
+          if (result !== null) completed.push(result);
         }
+        const done = completed.filter((it) => liveIds.current.has(it.input.id));
+        const single = done[0];
+        if (done.length === 1 && single !== undefined) {
+          download(single);
+        } else if (done.length > 1) {
+          triggerDownload(zipFiles(toNamedBytes(done)), "filigrane.zip", "application/zip");
+        }
+      } finally {
+        batchLock.current = false;
+        setBatchRunning(false);
       }
     })();
-  }, [items, processOne, download]);
+  }, [actionable, processOne, download]);
 
   const downloadAllZip = useCallback(() => {
     const named = toNamedBytes(items);
@@ -157,20 +174,20 @@ export function Shell(): ReactElement {
   }, [items]);
 
   const removeItem = useCallback((id: string) => {
+    liveIds.current.delete(id);
     setItems((prev) => prev.filter((it) => it.input.id !== id));
   }, []);
 
   const clearAll = useCallback(() => {
+    liveIds.current.clear();
+    bridgeRef.current?.dispose();
+    bridgeRef.current = null;
     setItems([]);
     setNotice(null);
   }, []);
 
   const firstFile = items[0]?.input ?? null;
   const hasDone = useMemo(() => items.some((it) => it.status === "done"), [items]);
-  const hasActionable = useMemo(
-    () => items.some((it) => it.status === "pending" || it.status === "error"),
-    [items],
-  );
 
   return (
     <div className="app">
@@ -235,7 +252,16 @@ export function Shell(): ReactElement {
           <div className="layout">
             <div className="layout__left">
               <Dropzone onFiles={addFiles} />
-              {notice !== null ? <p className="notice">{notice}</p> : null}
+              {notice !== null && notice.animated.length > 0 ? (
+                <p className="notice" role="alert">
+                  {t("error.animated-image")} {notice.animated.join(", ")}
+                </p>
+              ) : null}
+              {notice !== null && notice.rejected.length > 0 ? (
+                <p className="notice">
+                  {t("error.unsupported-drop")} {notice.rejected.join(", ")}
+                </p>
+              ) : null}
               <div className="panel">
                 <div className="panel__head">
                   <h2 className="panel__title">{t("queue.heading")}</h2>
@@ -245,8 +271,15 @@ export function Shell(): ReactElement {
                     </button>
                   ) : null}
                 </div>
+                {blockedPdf ? (
+                  <p role="alert" className="notice">
+                    {t("error.unsupported-characters")} ({unsupported}).
+                  </p>
+                ) : null}
                 <FileQueue
                   items={items}
+                  applyDisabled={batchRunning || missingLogo}
+                  blockedPdf={blockedPdf}
                   onDownload={download}
                   onRemove={removeItem}
                   onApply={applyOne}
@@ -257,17 +290,21 @@ export function Shell(): ReactElement {
                       type="button"
                       className="button button--primary"
                       onClick={applyAll}
-                      disabled={!hasActionable || zipping}
+                      disabled={actionable.length === 0 || zipping || batchRunning}
                     >
                       <IconDownload aria-hidden="true" />
-                      {zipping ? t("queue.zipWorking") : t("queue.applyAll")}
+                      {zipping
+                        ? t("queue.zipWorking")
+                        : blockedPdf && actionable.length > 0
+                          ? t("queue.applyImages")
+                          : t("queue.applyAll")}
                     </button>
                     {hasDone ? (
                       <button
                         type="button"
                         className="button"
                         onClick={downloadAllZip}
-                        disabled={zipping}
+                        disabled={zipping || batchRunning}
                       >
                         {t("queue.downloadAllZip")}
                       </button>

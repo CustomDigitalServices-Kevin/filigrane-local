@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { PDFDocument } from "pdf-lib";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { degrees, PDFDocument, PDFName, PDFPage } from "pdf-lib";
 import { watermarkPdf, MAX_PDF_BYTES } from "./pdf-watermark";
 import { DEFAULT_CONFIG, WatermarkError, type WatermarkConfig } from "../../core/types";
 
@@ -15,6 +15,160 @@ const textConfig: WatermarkConfig = {
 };
 
 describe("watermarkPdf", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const logoConfig: WatermarkConfig = {
+    ...DEFAULT_CONFIG,
+    mode: "image",
+    imageFormat: "png",
+    // Black 10 x 1 PNG.
+    imageBytes: Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAoAAAABCAIAAABol6gpAAAAC0lEQVR4nGNgwAsAAB8AAYD9Q9oAAAAASUVORK5CYII=",
+      ),
+      (c) => c.charCodeAt(0),
+    ),
+    layout: "single",
+    imageScale: 0.2,
+    rotation: 0,
+  };
+
+  it("keeps the descender of a large lowercase watermark inside a short page", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([200, 95]);
+    const draw = vi.spyOn(PDFPage.prototype, "drawText");
+    await watermarkPdf(await doc.save(), {
+      ...textConfig,
+      layout: "single",
+      position: "bottom-left",
+      text: "g",
+      fontSize: 120,
+      rotation: 0,
+    });
+    const baseline = draw.mock.calls[0]?.[1]?.y;
+    if (baseline === undefined) throw new Error("Missing text baseline");
+    // Helvetica Bold has a descender of 207 and an x-height of 532 per 1000 units.
+    expect(baseline - 120 * 0.207).toBeGreaterThanOrEqual(0);
+    expect(baseline + 120 * 0.532).toBeLessThanOrEqual(95);
+  });
+
+  it("keeps the underscore and cedilla inside a short page", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([200, 95]);
+    const src = await doc.save();
+    const draw = vi.spyOn(PDFPage.prototype, "drawText");
+    // Ink bounds of PDF.js Liberation Sans Bold in its native units.
+    for (const [text, bottom, top] of [
+      ["_", -250, -172],
+      ["ç", -425, 1102],
+    ] as const) {
+      draw.mockClear();
+      await watermarkPdf(src, {
+        ...textConfig,
+        layout: "single",
+        position: "bottom-left",
+        text,
+        fontSize: 120,
+        rotation: 0,
+      });
+      const baseline = draw.mock.lastCall?.[1]?.y;
+      if (baseline === undefined) throw new Error("Missing text baseline");
+      expect(baseline + (bottom * 120) / 2048).toBeGreaterThanOrEqual(0);
+      expect(baseline + (top * 120) / 2048).toBeLessThanOrEqual(95);
+    }
+  });
+
+  it("uses unkerned PDF advances to keep AVATAR inside the right margin", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([600, 800]);
+    const draw = vi.spyOn(PDFPage.prototype, "drawText");
+    await watermarkPdf(await doc.save(), {
+      ...textConfig,
+      text: "AVATAR",
+      layout: "single",
+      position: "top-right",
+      fontSize: 120,
+      rotation: 0,
+    });
+    const width = ((722 + 667 + 722 + 611 + 722 + 722) * 120) / 1000;
+    expect(draw.mock.calls[0]?.[1]?.x).toBeCloseTo(600 - 24 - width);
+  });
+
+  it("keeps a wide corner logo inside a panoramic page", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([1000, 100]);
+    const draw = vi.spyOn(PDFPage.prototype, "drawImage");
+    await watermarkPdf(await doc.save(), {
+      ...logoConfig,
+      position: "top-left",
+      imageScale: 0.8,
+    });
+    const options = draw.mock.calls[0]?.[1];
+    expect(options).toMatchObject({ x: 24, width: 800, height: 80 });
+    expect(options?.y).toBeGreaterThanOrEqual(0);
+    expect(options?.y).toBeLessThanOrEqual(20);
+  });
+
+  it("centers single and tiled logos within the offset crop box", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([1000, 1000]).setCropBox(100, 150, 300, 200);
+    const src = await doc.save();
+    const draw = vi.spyOn(PDFPage.prototype, "drawImage");
+    const center = { x: 220, y: 247, width: 60, height: 6 };
+    await watermarkPdf(src, logoConfig);
+    expect(draw.mock.calls[0]?.[1]).toMatchObject(center);
+    draw.mockClear();
+    await watermarkPdf(src, { ...logoConfig, layout: "tiled", tileGap: 1 });
+    const tiles = draw.mock.calls.map((call) => call[1]);
+    expect(tiles).toContainEqual(expect.objectContaining(center));
+    expect(tiles).toContainEqual(expect.objectContaining({ ...center, x: 340 }));
+  });
+
+  it("normalizes reversed crop and media corners before intersecting them", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([1000, 1000]).setCropBox(400, 350, -300, -200);
+    const page = doc.addPage([1000, 1000]);
+    page.setMediaBox(400, 350, -300, -200);
+    page.setCropBox(0, 0, 1000, 1000);
+    const draw = vi.spyOn(PDFPage.prototype, "drawImage");
+    await watermarkPdf(await doc.save(), logoConfig);
+    expect(draw).toHaveBeenCalledTimes(2);
+    for (const [, options] of draw.mock.calls) {
+      expect(options).toMatchObject({ x: 220, y: 247, width: 60, height: 6 });
+    }
+  });
+
+  it("falls back to the media box for an invalid crop rectangle", async () => {
+    const doc = await PDFDocument.create();
+    for (const crop of [[], [0, 0, "bad", 200]]) {
+      doc.addPage([600, 800]).node.set(PDFName.of("CropBox"), doc.context.obj(crop));
+    }
+    const draw = vi.spyOn(PDFPage.prototype, "drawImage");
+    await watermarkPdf(await doc.save(), logoConfig);
+    expect(draw).toHaveBeenCalledTimes(2);
+    for (const [, options] of draw.mock.calls) {
+      expect(options).toMatchObject({ x: 240, y: 394, width: 120, height: 12 });
+    }
+  });
+
+  it("keeps a top left logo upright on a page rotated by 90 degrees", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([1000, 1000]);
+    page.setCropBox(100, 150, 300, 200);
+    page.setRotation(degrees(90));
+    const draw = vi.spyOn(PDFPage.prototype, "drawImage");
+    await watermarkPdf(await doc.save(), { ...logoConfig, position: "top-left" });
+    expect(draw.mock.calls[0]?.[1]).toMatchObject({
+      x: 128,
+      y: 174,
+      width: 40,
+      height: 4,
+      rotate: degrees(90),
+    });
+  });
+
   it("preserves the page count", async () => {
     const src = await makePdf(3);
     const out = await watermarkPdf(src, textConfig);
@@ -45,6 +199,18 @@ describe("watermarkPdf", () => {
     await expect(watermarkPdf(src, { ...textConfig, text: "   " })).rejects.toMatchObject({
       code: "empty-text",
     });
+  });
+
+  it("reports all unencodable characters once before drawing PDF text", async () => {
+    const src = await makePdf(1);
+    const draw = vi.spyOn(PDFPage.prototype, "drawText");
+    await expect(
+      watermarkPdf(src, { ...textConfig, text: "Réservé à Ω🙂Ω 5\u202f€" }),
+    ).rejects.toMatchObject({
+      code: "unsupported-characters",
+      message: "Caractères incompatibles avec la police PDF (Ω 🙂 U+202F).",
+    });
+    expect(draw).not.toHaveBeenCalled();
   });
 
   it("rejects a corrupt PDF with code corrupt-pdf", async () => {

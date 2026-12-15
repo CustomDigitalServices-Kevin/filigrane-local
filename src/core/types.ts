@@ -91,6 +91,8 @@ export type WatermarkErrorCode =
   | "encrypted-pdf"
   | "corrupt-pdf"
   | "unsupported-format"
+  | "animated-image"
+  | "unsupported-characters"
   | "too-large"
   | "empty-text"
   | "decode-failed"

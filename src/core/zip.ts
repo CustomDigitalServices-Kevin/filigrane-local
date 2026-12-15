@@ -15,18 +15,20 @@ export function zipFiles(files: readonly NamedBytes[]): Uint8Array {
   const seen = new Map<string, number>();
   for (const file of files) {
     let name = file.name;
-    const count = seen.get(name);
-    if (count !== undefined) {
-      const next = count + 1;
-      seen.set(file.name, next);
+    // Uppercase unifies both forms of Greek sigma. Reserve generated names too.
+    const key = name.toUpperCase();
+    let count = seen.get(key) ?? 0;
+    if (seen.has(key)) {
       const dot = file.name.lastIndexOf(".");
-      name =
-        dot > 0
-          ? `${file.name.slice(0, dot)}-${String(next)}${file.name.slice(dot)}`
-          : `${file.name}-${String(next)}`;
-    } else {
-      seen.set(name, 0);
+      const base = dot > 0 ? file.name.slice(0, dot) : file.name;
+      const extension = dot > 0 ? file.name.slice(dot) : "";
+      do {
+        count++;
+        name = `${base}-${String(count)}${extension}`;
+      } while (seen.has(name.toUpperCase()));
+      seen.set(key, count);
     }
+    seen.set(name.toUpperCase(), 0);
     entries[name] = file.bytes;
   }
   return zipSync(entries, { level: 0 });

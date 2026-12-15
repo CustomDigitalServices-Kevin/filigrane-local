@@ -112,26 +112,32 @@ export function computeTiledAnchors(p: TileParams): Anchor[] {
 }
 
 /**
- * Single anchor (stamp center) for the "single" layout, inset from the edges by
- * `margin` so a corner stamp is not clipped.
+ * Inset each rotated edge by up to 24 units. Center on axes that run out of room.
  */
 export function computeSingleAnchor(
   pageWidth: number,
   pageHeight: number,
   position: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right",
-  margin: number,
+  stampWidth: number,
+  stampHeight: number,
+  angleDeg: number,
 ): Anchor {
+  const rad = angleDeg * DEG_TO_RAD;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const mx = Math.min(pageWidth / 2, (stampWidth * cos + stampHeight * sin) / 2 + 24);
+  const my = Math.min(pageHeight / 2, (stampWidth * sin + stampHeight * cos) / 2 + 24);
   switch (position) {
     case "center":
       return { x: pageWidth / 2, y: pageHeight / 2 };
     case "top-left":
-      return { x: margin, y: pageHeight - margin };
+      return { x: mx, y: pageHeight - my };
     case "top-right":
-      return { x: pageWidth - margin, y: pageHeight - margin };
+      return { x: pageWidth - mx, y: pageHeight - my };
     case "bottom-left":
-      return { x: margin, y: margin };
+      return { x: mx, y: my };
     case "bottom-right":
-      return { x: pageWidth - margin, y: margin };
+      return { x: pageWidth - mx, y: my };
   }
 }
 

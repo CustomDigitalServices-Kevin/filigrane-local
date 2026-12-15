@@ -8,6 +8,7 @@ export interface IngestResult {
   inputs: InputFile[];
   /** Names of files that were not a supported PDF/PNG/JPG/WebP. */
   rejected: string[];
+  animated: string[];
 }
 
 function newId(): string {
@@ -18,9 +19,14 @@ function newId(): string {
 export async function ingestFiles(files: readonly File[]): Promise<IngestResult> {
   const inputs: InputFile[] = [];
   const rejected: string[] = [];
+  const animated: string[] = [];
   for (const file of files) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const detected = detectType(bytes);
+    if (detected === "animated-image") {
+      animated.push(file.name);
+      continue;
+    }
     if (detected === null) {
       rejected.push(file.name);
       continue;
@@ -33,5 +39,5 @@ export async function ingestFiles(files: readonly File[]): Promise<IngestResult>
       bytes,
     });
   }
-  return { inputs, rejected };
+  return { inputs, rejected, animated };
 }

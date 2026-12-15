@@ -40,4 +40,43 @@ describe("zipFiles", () => {
     const zip = zipFiles([]);
     expect(Object.keys(unzipSync(zip))).toEqual([]);
   });
+
+  it("preserves both PNGs when corrected extensions differ only in case", () => {
+    const out = unzipSync(
+      zipFiles([
+        { name: "photo-filigrane.png", bytes: u8("one") },
+        { name: "photo-filigrane.PNG", bytes: u8("two") },
+      ]),
+    );
+    expect(entry(out, "photo-filigrane.png")).toBe("one");
+    expect(entry(out, "photo-filigrane-1.PNG")).toBe("two");
+  });
+
+  it("disambiguates Greek sigma and final sigma on case-insensitive extraction", () => {
+    const out = unzipSync(
+      zipFiles([
+        { name: "Σ-filigrane.png", bytes: u8("one") },
+        { name: "ς-filigrane.png", bytes: u8("two") },
+        { name: "σ-filigrane.png", bytes: u8("three") },
+      ]),
+    );
+    expect(entry(out, "Σ-filigrane.png")).toBe("one");
+    expect(entry(out, "ς-filigrane-1.png")).toBe("two");
+    expect(entry(out, "σ-filigrane-2.png")).toBe("three");
+  });
+
+  it("reserves generated ZIP names and skips existing numbered entries", () => {
+    const out = unzipSync(
+      zipFiles([
+        { name: "a.pdf", bytes: u8("one") },
+        { name: "a-1.pdf", bytes: u8("two") },
+        { name: "a.pdf", bytes: u8("three") },
+        { name: "A-2.pdf", bytes: u8("four") },
+      ]),
+    );
+    expect(entry(out, "a.pdf")).toBe("one");
+    expect(entry(out, "a-1.pdf")).toBe("two");
+    expect(entry(out, "a-2.pdf")).toBe("three");
+    expect(entry(out, "A-2-1.pdf")).toBe("four");
+  });
 });

@@ -1,4 +1,5 @@
-import type { ChangeEvent, ReactElement } from "react";
+import { useState, type ChangeEvent, type ReactElement } from "react";
+import { detectType } from "../core/detect";
 import { useLocale } from "../i18n/locale-context";
 import type { MessageKey } from "../i18n/messages";
 import type { SinglePosition, WatermarkConfig } from "../core/types";
@@ -25,13 +26,21 @@ const POSITIONS: SinglePosition[] = [
 
 export function Controls({ config, onChange }: ControlsProps): ReactElement {
   const { t } = useLocale();
+  const [logoError, setLogoError] = useState<MessageKey | null>(null);
 
   function onLogo(event: ChangeEvent<HTMLInputElement>): void {
     const file = event.target.files?.[0];
     if (file === undefined) return;
-    const format = file.type === "image/png" ? "png" : "jpeg";
     void file.arrayBuffer().then((buf) => {
-      onChange({ imageBytes: new Uint8Array(buf), imageFormat: format });
+      const imageBytes = new Uint8Array(buf);
+      const type = detectType(imageBytes);
+      if (type === "animated-image") {
+        setLogoError("error.animated-image");
+        onChange({ imageBytes: null, imageFormat: null });
+        return;
+      }
+      setLogoError(null);
+      onChange({ imageBytes, imageFormat: type?.format === "png" ? "png" : "jpeg" });
     });
     event.target.value = "";
   }
@@ -42,9 +51,10 @@ export function Controls({ config, onChange }: ControlsProps): ReactElement {
 
       <div className="control-group">
         <span className="control-label">{t("controls.mode")}</span>
-        <div className="segmented" role="group">
+        <div className="segmented" role="group" aria-label={t("controls.mode")}>
           <button
             type="button"
+            aria-pressed={config.mode === "text"}
             className={config.mode === "text" ? "segmented__btn is-on" : "segmented__btn"}
             onClick={() => {
               onChange({ mode: "text" });
@@ -55,6 +65,7 @@ export function Controls({ config, onChange }: ControlsProps): ReactElement {
           <button
             type="button"
             className={config.mode === "image" ? "segmented__btn is-on" : "segmented__btn"}
+            aria-pressed={config.mode === "image"}
             onClick={() => {
               onChange({ mode: "image" });
             }}
@@ -126,14 +137,11 @@ export function Controls({ config, onChange }: ControlsProps): ReactElement {
             <span className="control-label">{t("controls.logo")}</span>
             <label className="file-button">
               {t("controls.logoUpload")}
-              <input
-                type="file"
-                accept="image/png,image/jpeg"
-                className="visually-hidden"
-                onChange={onLogo}
-              />
+              <input type="file" className="visually-hidden" onChange={onLogo} />
             </label>
-            {config.imageBytes === null ? (
+            {logoError !== null ? (
+              <span role="alert">{t(logoError)}</span>
+            ) : config.imageBytes === null ? (
               <span className="control-hint">{t("controls.logoMissing")}</span>
             ) : null}
           </div>
@@ -175,9 +183,10 @@ export function Controls({ config, onChange }: ControlsProps): ReactElement {
 
       <div className="control-group">
         <span className="control-label">{t("controls.layout")}</span>
-        <div className="segmented" role="group">
+        <div className="segmented" role="group" aria-label={t("controls.layout")}>
           <button
             type="button"
+            aria-pressed={config.layout === "tiled"}
             className={config.layout === "tiled" ? "segmented__btn is-on" : "segmented__btn"}
             onClick={() => {
               onChange({ layout: "tiled" });
@@ -188,6 +197,7 @@ export function Controls({ config, onChange }: ControlsProps): ReactElement {
           <button
             type="button"
             className={config.layout === "single" ? "segmented__btn is-on" : "segmented__btn"}
+            aria-pressed={config.layout === "single"}
             onClick={() => {
               onChange({ layout: "single" });
             }}
