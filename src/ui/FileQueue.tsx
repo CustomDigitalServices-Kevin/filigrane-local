@@ -15,6 +15,8 @@ export interface QueueItem {
 
 interface FileQueueProps {
   items: QueueItem[];
+  applyDisabled: boolean;
+  blockedPdf: boolean;
   onDownload: (item: QueueItem) => void;
   onRemove: (id: string) => void;
   onApply: (id: string) => void;
@@ -27,7 +29,14 @@ const STATUS_KEY: Record<ItemStatus, MessageKey> = {
   error: "status.error",
 };
 
-export function FileQueue({ items, onDownload, onRemove, onApply }: FileQueueProps): ReactElement {
+export function FileQueue({
+  items,
+  applyDisabled,
+  blockedPdf,
+  onDownload,
+  onRemove,
+  onApply,
+}: FileQueueProps): ReactElement {
   const { t } = useLocale();
 
   if (items.length === 0) {
@@ -68,6 +77,7 @@ export function FileQueue({ items, onDownload, onRemove, onApply }: FileQueuePro
               <button
                 type="button"
                 className="text-button"
+                disabled={applyDisabled || (blockedPdf && item.input.kind === "pdf")}
                 onClick={() => {
                   onApply(item.input.id);
                 }}
