@@ -47,7 +47,15 @@ function anchorsFor(
       gapY,
     });
   }
-  return [computeSingleAnchor(width, height, config.position, Math.max(stampW, stampH) / 2 + 24)];
+  const anchor = computeSingleAnchor(
+    width,
+    height,
+    config.position,
+    stampW,
+    stampH,
+    config.rotation,
+  );
+  return [{ x: anchor.x, y: height - anchor.y }];
 }
 
 /** Draw the text watermark. Assumes ctx.globalAlpha is already set by caller. */
