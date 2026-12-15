@@ -13,7 +13,7 @@ export interface RenderedPage {
   bitmap: ImageBitmap;
   width: number;
   height: number;
-  /** Rendered pixels per PDF point, so the preview can scale the font to match. */
+  /** Rendered pixels per PDF user space unit, including the page's UserUnit. */
   unitScale: number;
 }
 
@@ -60,7 +60,7 @@ export async function renderPdfFirstPage(bytes: Uint8Array, maxDim: number): Pro
     }).promise;
 
     const bitmap = canvas.transferToImageBitmap();
-    return { bitmap, width: canvas.width, height: canvas.height, unitScale: scale };
+    return { bitmap, width: canvas.width, height: canvas.height, unitScale: scale * page.userUnit };
   } finally {
     void loadingTask.destroy();
   }
