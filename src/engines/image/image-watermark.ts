@@ -2,9 +2,10 @@
 // OffscreenCanvas so it works identically on the main thread and inside the
 // Web Worker. Draws the source image, then stamps the watermark on top (via the
 // shared draw-watermark module, the same code the live preview uses), then
-// re-encodes to the original format. No network, no external decoder.
+// requests the original format from Canvas, which may fall back to PNG.
 
 import { WatermarkError, type ImageFormat, type WatermarkConfig } from "../../core/types";
+import { rejectAnimation } from "../../core/detect";
 import { drawTextWatermarkOn, drawImageWatermarkOn } from "./draw-watermark";
 
 export const MAX_IMAGE_BYTES = 80 * 1024 * 1024;
@@ -17,7 +18,7 @@ function mimeForImage(format: ImageFormat): string {
 
 /**
  * Apply the configured watermark to a raster image and return the encoded
- * bytes in the same format. Throws WatermarkError on decode failure or size
+ * bytes. Throws WatermarkError on decode failure or size
  * limits.
  */
 export async function watermarkImage(
@@ -28,6 +29,8 @@ export async function watermarkImage(
   if (bytes.byteLength > MAX_IMAGE_BYTES) {
     throw new WatermarkError("too-large", "L'image dépasse la taille maximale (80 Mo).");
   }
+  rejectAnimation(bytes);
+  if (config.mode === "image" && config.imageBytes !== null) rejectAnimation(config.imageBytes);
   if (config.mode === "text" && config.text.trim() === "") {
     throw new WatermarkError("empty-text", "Le texte du filigrane est vide.");
   }
