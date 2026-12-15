@@ -3,7 +3,7 @@
 
 import { watermarkPdf } from "../engines/pdf/pdf-watermark";
 import { watermarkImage } from "../engines/image/image-watermark";
-import { mimeFor, withSuffix } from "./detect";
+import { detectType, mimeFor, withSuffix } from "./detect";
 import {
   WatermarkError,
   type InputFile,
@@ -20,7 +20,7 @@ export async function applyWatermark(
     const out = await watermarkPdf(input.bytes, config);
     return {
       id: input.id,
-      name: withSuffix(input.name, "filigrane"),
+      name: withSuffix(input.name, "filigrane", "pdf"),
       mime: mimeFor("pdf"),
       bytes: out,
     };
@@ -30,10 +30,13 @@ export async function applyWatermark(
     throw new WatermarkError("unsupported-format", "Format incohérent.");
   }
   const out = await watermarkImage(input.bytes, input.format, config);
+  const detected = detectType(out);
+  const format =
+    detected === null || detected === "animated-image" ? input.format : detected.format;
   return {
     id: input.id,
-    name: withSuffix(input.name, "filigrane"),
-    mime: mimeFor(input.format),
+    name: withSuffix(input.name, "filigrane", format),
+    mime: mimeFor(format),
     bytes: out,
   };
 }
