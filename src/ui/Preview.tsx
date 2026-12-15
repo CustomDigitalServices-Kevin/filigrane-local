@@ -15,7 +15,7 @@ interface Background {
   bitmap: ImageBitmap;
   width: number;
   height: number;
-  /** Preview pixels per export unit (PDF point or source image pixel). */
+  /** Preview pixels per export unit (PDF user space unit or source image pixel). */
   unitScale: number;
 }
 
@@ -91,15 +91,20 @@ export function Preview({ file, config }: PreviewProps): ReactElement {
     if (ctx === null) return;
     ctx.clearRect(0, 0, bg.width, bg.height);
     ctx.drawImage(bg.bitmap, 0, 0);
+    if (config.mode === "text" && config.text.trim() === "") return;
 
     ctx.globalAlpha = config.opacity;
-    // Font size is defined in export units; scale it to preview pixels.
-    const scaled: WatermarkConfig = { ...config, fontSize: config.fontSize * bg.unitScale };
+    // Scale all export units together, including the corner padding.
+    ctx.save();
+    ctx.scale(bg.unitScale, bg.unitScale);
+    const width = bg.width / bg.unitScale;
+    const height = bg.height / bg.unitScale;
     if (config.mode === "text") {
-      drawTextWatermarkOn(ctx, bg.width, bg.height, scaled);
+      drawTextWatermarkOn(ctx, width, height, config);
     } else if (logo !== null) {
-      drawImageWatermarkOn(ctx, bg.width, bg.height, scaled, logo);
+      drawImageWatermarkOn(ctx, width, height, config, logo);
     }
+    ctx.restore();
     ctx.globalAlpha = 1;
   }, [bg, config, logo]);
 
