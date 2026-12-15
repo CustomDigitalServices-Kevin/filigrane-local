@@ -8,11 +8,19 @@ Live: https://www.custom-digital-services.com/outils/filigrane/
 
 ## What it does
 
-- **Text or logo watermark** on PDF (via [pdf-lib](https://github.com/Hopding/pdf-lib)) and images PNG / JPG / WebP (native Canvas)
-- **Tiled** (repeated diagonal pattern) or **single** stamp, adjustable font, size, color, opacity and angle
-- **Live WYSIWYG preview** of the first page / image, using the exact same drawing code as the export
-- **Batch** processing with individual download or a single ZIP
-- Quick presets (CONFIDENTIEL / COPIE / BROUILLON / SPÉCIMEN), FR / EN interface
+- **Text or logo watermark** on PDFs (via [pdf-lib](https://github.com/Hopding/pdf-lib)) and still PNG, JPG or WebP images (native Canvas). Animated images are rejected.
+- **Tiled** or **single** stamp with adjustable size, color, opacity and angle. For PDFs, the tool lists characters unavailable in Helvetica Bold before processing.
+- **Live preview** of the first visible PDF page or image. PDF readers can substitute different fonts for Helvetica Bold, so text may look slightly different from the preview.
+- **Batch** processing with individual download or a single ZIP. If the PDF font cannot display your text, images are processed and PDFs stay pending. Removing a file excludes it from the download. The extension matches the encoded format, including a possible PNG fallback.
+- The default text follows the interface language until you edit it or choose a preset, even if the preset matches the displayed text. English presets include CONFIDENTIAL, COPY, DRAFT and SPECIMEN.
+
+## Utilisation
+
+Ajoutez un texte ou un logo fixe à vos PDF et images fixes (PNG, JPG ou WebP). Les images animées sont refusées. L’aperçu montre la première page visible ou l’image. Pour un PDF, l’outil indique avant le traitement les caractères absents de la police Helvetica Bold. Le rendu peut varier légèrement selon la police de substitution du lecteur PDF.
+
+Le texte initial suit la langue de l’interface. Dès que vous le modifiez ou que vous choisissez un modèle, le texte reste le même si vous changez de langue. Cela vaut aussi pour un modèle identique au texte affiché. Les modèles français sont CONFIDENTIEL, COPIE, BROUILLON et SPÉCIMEN.
+
+Si la police du PDF ne peut pas afficher votre texte, le lot traite les images et laisse les PDF en attente. Si vous retirez un fichier pendant le traitement, il est exclu du téléchargement. L’extension correspond au format produit, y compris si le navigateur utilise le PNG par défaut.
 
 ## 100% local
 
