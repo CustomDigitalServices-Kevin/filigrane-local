@@ -92,19 +92,29 @@ describe("computeTiledAnchors", () => {
 });
 
 describe("computeSingleAnchor", () => {
-  it("centers correctly", () => {
-    expect(computeSingleAnchor(600, 800, "center", 40)).toEqual({
+  it("uses rotated bounds and centers only the oversized axis", () => {
+    const anchor = computeSingleAnchor(600, 100, "top-right", 200, 40, 90);
+    expect(anchor.x).toBeCloseTo(556);
+    expect(anchor.y).toBe(50);
+  });
+
+  it("centers a rectangular stamp and insets each corner axis independently", () => {
+    expect(computeSingleAnchor(600, 800, "center", 200, 40, 0)).toEqual({
       x: 300,
       y: 400,
+    });
+    expect(computeSingleAnchor(600, 800, "bottom-left", 200, 40, 0)).toEqual({
+      x: 124,
+      y: 44,
     });
   });
 
   it("insets corners by the margin (bottom-left origin, y-up)", () => {
-    expect(computeSingleAnchor(600, 800, "top-left", 40)).toEqual({
+    expect(computeSingleAnchor(600, 800, "top-left", 32, 32, 0)).toEqual({
       x: 40,
       y: 760,
     });
-    expect(computeSingleAnchor(600, 800, "bottom-right", 40)).toEqual({
+    expect(computeSingleAnchor(600, 800, "bottom-right", 32, 32, 0)).toEqual({
       x: 560,
       y: 40,
     });
