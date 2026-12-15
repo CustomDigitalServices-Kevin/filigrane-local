@@ -3,13 +3,16 @@
 // custom TTF / fontkit is needed for the default text watermark. Everything
 // runs in the browser (or in Node for tests) with no network access.
 
-import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
-import type { PDFFont, PDFImage } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb, degrees, adjustDimsForRotation } from "pdf-lib";
+import type { PDFFont, PDFImage, PDFPage } from "pdf-lib";
 import { WatermarkError, type WatermarkConfig } from "../../core/types";
 import { parseHexColor } from "../../core/color";
+import { rejectAnimation } from "../../core/detect";
+import { measurePdfText, unsupportedPdfCharacters } from "./pdf-text";
 import {
   computeTiledAnchors,
   computeSingleAnchor,
+  type Anchor,
   TEXT_LINE_GAP_MIN,
 } from "../../core/text-layout";
 
@@ -32,6 +35,48 @@ function loadDocument(bytes: Uint8Array): Promise<PDFDocument> {
   });
 }
 
+// PDF rectangles may specify their opposite corners in either order.
+function normalizeBox({ x, y, width, height }: ReturnType<PDFPage["getMediaBox"]>) {
+  return {
+    x: Math.min(x, x + width),
+    y: Math.min(y, y + height),
+    width: Math.abs(width),
+    height: Math.abs(height),
+  };
+}
+
+// Match the PDF.js viewport, including crops that extend beyond the media box.
+function visibleBox(page: PDFPage) {
+  const media = normalizeBox(page.getMediaBox());
+  let rawCrop: typeof media;
+  try {
+    rawCrop = page.getCropBox();
+  } catch {
+    // PDF.js ignores malformed optional crop rectangles.
+    return media;
+  }
+  const crop = normalizeBox(rawCrop);
+  const x = Math.max(media.x, crop.x);
+  const y = Math.max(media.y, crop.y);
+  const width = Math.min(media.x + media.width, crop.x + crop.width) - x;
+  const height = Math.min(media.y + media.height, crop.y + crop.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : media;
+}
+
+// Map a displayed point (y-up) back to the unrotated PDF coordinate system.
+function pagePoint(box: ReturnType<typeof visibleBox>, angle: number, { x, y }: Anchor): Anchor {
+  switch (angle) {
+    case 90:
+      return { x: box.x + box.width - y, y: box.y + x };
+    case 180:
+      return { x: box.x + box.width - x, y: box.y + box.height - y };
+    case 270:
+      return { x: box.x + y, y: box.y + box.height - x };
+    default:
+      return { x: box.x + x, y: box.y + y };
+  }
+}
+
 /** Draw origin so the stamp of size (w, h) is centered on (ax, ay), rotated. */
 function centeredOrigin(
   ax: number,
@@ -39,14 +84,16 @@ function centeredOrigin(
   w: number,
   h: number,
   angleDeg: number,
+  descent: number,
 ): { x: number; y: number } {
   const rad = angleDeg * DEG_TO_RAD;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  // u = (cos, sin) along the stamp width, v = (-sin, cos) along its height.
+  // The text origin is on the baseline, which may lie outside the ink bounds.
+  const baseline = h / 2 - descent;
   return {
-    x: ax - (w / 2) * cos - (h / 2) * -sin,
-    y: ay - (w / 2) * sin - (h / 2) * cos,
+    x: ax - (w / 2) * cos + baseline * sin,
+    y: ay - (w / 2) * sin - baseline * cos,
   };
 }
 
@@ -63,6 +110,15 @@ export async function watermarkPdf(
   }
   if (config.mode === "text" && config.text.trim() === "") {
     throw new WatermarkError("empty-text", "Le texte du filigrane est vide.");
+  }
+  if (config.mode === "text") {
+    const characters = unsupportedPdfCharacters(config.text);
+    if (characters) {
+      throw new WatermarkError(
+        "unsupported-characters",
+        `Caractères incompatibles avec la police PDF (${characters}).`,
+      );
+    }
   }
 
   const doc = await loadDocument(bytes);
@@ -85,6 +141,7 @@ export async function watermarkPdf(
     if (config.imageBytes === null || config.imageFormat === null) {
       throw new WatermarkError("decode-failed", "Aucune image de filigrane fournie.");
     }
+    rejectAnimation(config.imageBytes);
     try {
       logo =
         config.imageFormat === "png"
@@ -95,24 +152,22 @@ export async function watermarkPdf(
     }
   }
 
+  const textBounds = font === null ? null : measurePdfText(font, config.text, config.fontSize);
   for (const page of pages) {
-    const { width, height } = page.getSize();
+    const box = visibleBox(page);
+    const pageAngle = ((page.getRotation().angle % 360) + 360) % 360;
+    const { width, height } = adjustDimsForRotation(box, pageAngle);
+    const rotate = degrees(config.rotation + pageAngle);
 
-    // Two heights, deliberately different for text:
-    //  - stampH is the glyph cap height, used ONLY to center the text on its
-    //    anchor (accurate vertical centering).
-    //  - tileH is the line box (full font size), used as the lattice row pitch
-    //    so consecutive diagonal lines keep a full line-height of separation.
-    // Conflating them (using cap height ~0.72*size as the row pitch) packed the
-    // lines too tightly and made a rotated text watermark overlap itself. The
-    // canvas engine already tiles on the full font size, so this also keeps the
-    // exported PDF consistent with the live preview.
+    // Keep the full line pitch for tiling, independent of the single stamp bounds.
     let stampW: number;
     let stampH: number;
     let tileH: number;
-    if (config.mode === "text" && font !== null) {
-      stampW = font.widthOfTextAtSize(config.text, config.fontSize);
-      stampH = font.heightAtSize(config.fontSize, { descender: false });
+    let descent = 0;
+    if (textBounds !== null) {
+      stampW = textBounds.width;
+      stampH = textBounds.height;
+      descent = textBounds.descent;
       tileH = config.fontSize;
     } else if (logo !== null) {
       stampW = width * config.imageScale;
@@ -136,10 +191,14 @@ export async function watermarkPdf(
             gapX: config.tileGap,
             gapY,
           })
-        : [computeSingleAnchor(width, height, config.position, Math.max(stampW, stampH) / 2 + 24)];
+        : [computeSingleAnchor(width, height, config.position, stampW, stampH, config.rotation)];
 
     for (const anchor of anchors) {
-      const origin = centeredOrigin(anchor.x, anchor.y, stampW, stampH, config.rotation);
+      const origin = pagePoint(
+        box,
+        pageAngle,
+        centeredOrigin(anchor.x, anchor.y, stampW, stampH, config.rotation, descent),
+      );
       if (config.mode === "text" && font !== null) {
         page.drawText(config.text, {
           x: origin.x,
@@ -148,7 +207,7 @@ export async function watermarkPdf(
           font,
           color,
           opacity: config.opacity,
-          rotate: degrees(config.rotation),
+          rotate,
         });
       } else if (logo !== null) {
         page.drawImage(logo, {
@@ -157,7 +216,7 @@ export async function watermarkPdf(
           width: stampW,
           height: stampH,
           opacity: config.opacity,
-          rotate: degrees(config.rotation),
+          rotate,
         });
       }
     }
